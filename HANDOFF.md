@@ -1,8 +1,9 @@
-# HANDOFF.md — MedDay (MVP 1 + демонстрационный вход)
+# HANDOFF.md — MedDay (MVP 1, демо-вход, Playwright, GitHub Pages)
 
 Дата: 2026-11-22
+Обновлено: 2026-12-12 — Playwright, публикация GitHub Pages, CI.
 Источник требований: [PRD.md](./PRD.md) (v0.4)
-Статус: итог ИДЗ1–2 собран. Автотесты и браузерные проверки зелёные, архив готов.
+Статус: итог ИДЗ1–2 собран и опубликован; 148 Vitest-тестов и 1 Playwright smoke-тест зелёные; CI build/deploy/smoke — success. Архив требует пересборки после обновления документации.
 Документы: [PRD.md](./PRD.md) · [DESIGN.md](./DESIGN.md) · [ARCHITECTURE.md](./ARCHITECTURE.md) · [REFLECTION.md](./REFLECTION.md) · [README.md](./README.md) · [docs/VIDEO.md](./docs/VIDEO.md)
 
 ---
@@ -27,11 +28,12 @@
 | Стили | обычный CSS (`src/styles.css`), без UI-библиотек |
 | Состояние | `useState` + `useMemo` в `App.tsx`, без стейт-менеджеров и роутера |
 | Хранение | `localStorage`: 5 ключей данных `medday:v1:*` + ключ входа `medday:v1:auth` |
-| Тесты | Vitest 3.2.7 + jsdom 31 + @testing-library/react 16 |
+| Тесты | Vitest 3.2.7 + jsdom 31 + @testing-library/react 16; Playwright 1.66 (E2E) |
+| CI и публикация | GitHub Actions: Node.js 24, pnpm 11.28.5 → GitHub Pages |
 | Менеджер пакетов | pnpm 11.28.5 (встроенный в DSH рантайм) |
-| Node.js | v24.21.0 (встроенный в DSH рантайм) |
+| Node.js | v24.21.0 (встроенный в DSH рантайм; в CI — Node.js 24) |
 
-Новых зависимостей нет: авторизация реализована на стандартных API браузера.
+Рантайм-зависимости не менялись: авторизация реализована на стандартных API браузера. Для E2E добавлена dev-зависимость `@playwright/test`.
 
 ---
 
@@ -77,7 +79,9 @@
 MedDay/
 ├── PRD.md · DESIGN.md · ARCHITECTURE.md · HANDOFF.md · REFLECTION.md · README.md
 ├── index.html · package.json · pnpm-lock.yaml · pnpm-workspace.yaml
-├── tsconfig.json · vite.config.ts
+├── tsconfig.json · vite.config.ts · playwright.config.ts
+├── e2e/smoke.spec.ts           Playwright smoke-тест опубликованной версии
+├── .github/workflows/deploy-pages.yml  CI: build → deploy → smoke
 ├── docs/
 │   ├── design/*.png            скриншоты ключевых состояний
 │   └── VIDEO.md                сценарий видео для сдачи
@@ -91,9 +95,7 @@ MedDay/
     ├── schedule.ts             генерация приёмов, статусы, локальные даты
     ├── storage.ts              чтение/запись 5 ключей данных, восстановление
     ├── styles.css              дизайн-система «Тихий день»
-    ├── schedule.test.ts        16 тестов логики
-    ├── auth.test.ts            6 тестов авторизации
-    ├── App.test.tsx            7 UI-тестов
+    ├── **/*.test.ts(x)         14 тестовых файлов Vitest (148 тестов)
     └── components/
         ├── AuthScreen.tsx        форма входа
         ├── TodayScreen.tsx       «Сегодня» и пустые состояния
@@ -119,15 +121,13 @@ MedDay/
 
 ## 5. Результаты проверок
 
-### 5.1. Автотесты — 29/29
+### 5.1. Автотесты — 148/148
 
 ```
 $ pnpm test
-✓ src/schedule.test.ts (16 tests)
-✓ src/auth.test.ts (6 tests)
-✓ src/App.test.tsx (7 tests)
-Test Files  3 passed (3)
-Tests       29 passed (29)
+Test Files  14 passed (14)
+Tests       148 passed (148)
+Duration    7.20s
 ```
 
 Что покрыто:
@@ -135,19 +135,35 @@ Tests       29 passed (29)
 - `schedule.test.ts` — дни недели, `normalizeTimes`, генерация приёмов (день недели, границы курса, бессрочный курс, чужой профиль, подстановка отметки), `getDisplayStatus`.
 - `auth.test.ts` — демо-учётка без пароля в открытом виде, верные/неверные реквизиты, детерминированный хеш, сохранение сессии, битый ключ входа не трогает профили и отметки, устаревшая сессия снимается.
 - `App.test.tsx` — вход (пустые поля, неверный пароль, верный пароль), дисклеймер, валидация формы, полный сценарий с перезагрузкой и редактированием, выход без потери данных, данные «до появления входа», экран восстановления.
+- Остальные файлы — storage (включая карантин), календарь, история, профили и интеграционные сценарии.
 
-### 5.2. Типы и сборка
+### 5.2. Playwright smoke — 1/1
+
+Один тест `e2e/smoke.spec.ts` против опубликованного адреса
+`https://kkrasheninnikova2006.github.io/MedDay/`.
+
+Проверено: вход `demo` / `medday`, дисклеймер, профиль «Тестовый профиль»,
+препарат «Тестовый препарат» на все 7 дней с временем 08:00, приём на «Сегодня»,
+отметка «Принято» и сохранение после перезагрузки.
+
+Локально используется Google Chrome (`channel: 'chrome'`), в CI — Chromium Playwright
+(`PW_BROWSER=chromium`). Результат: `1 passed`.
+
+### 5.3. Типы и сборка
 
 ```
 $ pnpm typecheck   → 0 ошибок
 $ pnpm build       → tsc --noEmit && vite build
-dist/index.html                   1.21 kB │ gzip:  0.71 kB
-dist/assets/index-Bs3xDlIP.css   20.82 kB │ gzip:  4.49 kB
-dist/assets/index-Cg9fLGs-.js   264.84 kB │ gzip: 81.11 kB
-✓ built in 621ms
+dist/index.html                   1.22 kB │ gzip:  0.72 kB
+dist/assets/index-ARttOp04.css   26.99 kB │ gzip:  5.36 kB
+dist/assets/index-DBNNNzKT.js   287.74 kB │ gzip: 86.58 kB
+✓ built in 638ms
 ```
 
-### 5.3. Браузерный прогон — 38/38
+### 5.4. Ручной браузерный прогон — 38/38 (исторический, до Playwright)
+
+> Прогон выполнен до появления Playwright и сохранён как история проверок.
+> Актуальная E2E-проверка — `pnpm test:e2e` (раздел 5.2) и job `smoke` в CI.
 
 Headless Chrome 158 через CDP, чистый профиль, скрипт вне проекта (`/tmp/medday-verify.mjs`), два прогона подряд — 38/38 оба раза.
 
@@ -170,18 +186,28 @@ Headless Chrome 158 через CDP, чистый профиль, скрипт в
 - ни одного сетевого запроса за пределы `127.0.0.1:5173`;
 - 0 ошибок в консоли.
 
-### 5.4. Что не проверялось
+### 5.5. Публикация и CI — успешно
+
+- Приложение: `https://kkrasheninnikova2006.github.io/MedDay/` — HTTP 200.
+- Workflow: [Deploy to GitHub Pages](https://github.com/kkrasheninnikova2006/MedDay/actions/workflows/deploy-pages.yml).
+- Run [48947156222](https://github.com/kkrasheninnikova2006/MedDay/actions/runs/48947156222), commit `50a2c20`, conclusion **success** (07:29:03–07:30:33 UTC).
+- `build` — **success**, 07:29:07–07:29:38 UTC.
+- `deploy` — **success**, 07:29:42–07:29:52 UTC.
+- `smoke` — **success**, 07:29:55–07:30:32 UTC: установка Chromium, ожидание Pages, `pnpm test:e2e`.
+
+### 5.6. Что не проверялось
 
 - Скринридер, 200% zoom, реальные iOS/Safari/Firefox.
 - Искусственное переполнение `localStorage` и путь ошибки записи (тост реализован, вживую не воспроизводился).
 - Полный клавиатурный обход всех экранов (проверены навигация, поля формы, модалка).
+- Полный кросс-браузерный E2E и негативные сценарии smoke: сейчас один happy-path в Chromium/Chrome.
 
 ---
 
 ## 6. Как проверить вручную (2 минуты)
 
-1. `curl -sS -o /dev/null -w "%{http_code}\n" http://127.0.0.1:5173/` → `200` (или `pnpm dev`).
-2. Открыть `http://127.0.0.1:5173/` → экран «Вход» → `demo` / `medday` → «Войти».
+1. `curl -sS -o /dev/null -w "%{http_code}\n" http://127.0.0.1:5173/MedDay/` → `200` (или `pnpm dev`).
+2. Открыть `http://127.0.0.1:5173/MedDay/` → экран «Вход» → `demo` / `medday` → «Войти».
 3. Дисклеймер → «Понятно» → «Профилей пока нет».
 4. «Семья» → профиль «Сын»; «Препараты» → «+ Препарат»: курс с сегодня на 7 дней, сегодняшний день недели, времена 08:00 и 20:00.
 5. «Сегодня» → два приёма → «Принято» и «Пропущено».
@@ -198,8 +224,9 @@ Headless Chrome 158 через CDP, чистый профиль, скрипт в
 NODE=<встроенный node из DSH>
 PNPM=<встроенный pnpm из DSH>
 
-"$NODE" "$PNPM" dev        # http://127.0.0.1:5173/
-"$NODE" "$PNPM" test       # 29 тестов
+"$NODE" "$PNPM" dev        # http://127.0.0.1:5173/MedDay/
+"$NODE" "$PNPM" test       # 148 тестов Vitest
+"$NODE" "$PNPM" test:e2e   # 1 Playwright smoke (опубликованный URL)
 "$NODE" "$PNPM" build      # tsc --noEmit + vite build
 "$NODE" "$PNPM" typecheck
 "$NODE" "$PNPM" preview
@@ -209,6 +236,16 @@ bash scripts/make-archive.sh   # сдаточный архив
 Если `node`/`pnpm` нужны в `PATH` — добавить каталог встроенного рантайма в `$PATH`.
 
 Установка зависимостей (обычно не нужна): `"$NODE" "$PNPM" install`.
+
+Playwright локально использует установленный Google Chrome. Для Chromium:
+
+```bash
+"$NODE" "$PNPM" exec playwright install chromium
+PW_BROWSER=chromium "$NODE" "$PNPM" test:e2e
+```
+
+Адрес приложения переопределяется переменной `BASE_URL`, например:
+`BASE_URL=http://127.0.0.1:5173/MedDay/ "$NODE" "$PNPM" test:e2e`.
 
 ---
 
@@ -225,18 +262,20 @@ bash scripts/make-archive.sh
 
 Скрипт копирует только исходники, конфигурацию и документацию, обезличивает домашние пути в `.md` и падает с ошибкой, если в архиве оказались `node_modules`, `.pnpm-store`, `.tmp-design`, `dist`, `build`, `.env*`, `*.pdf`, `.DS_Store`, `*.log`, `coverage`, `.git` или личные пути.
 
-Состав последней сборки: 43 файла, ~1.1 МБ.
+Текущий скрипт не копирует `e2e/`, `playwright.config.ts` и `.github/`; если они должны входить в сдачу, скрипт нужно обновить отдельно.
+
+Состав последней сборки (до добавления Playwright): 43 файла, ~1.1 МБ. После обновления документации архив нужно пересобрать.
 
 ---
 
 ## 9. Ограничения среды
 
-1. **Нет системного Node.js и npm** — используется встроенный рантайм DSH.
+1. **Локально нет системного Node.js и npm** — используется встроенный рантайм DSH; в CI — Node.js 24 и pnpm 11.28.5.
 2. **Нативные NAPI-модули не загружаются** (hardened runtime), поэтому в `pnpm-workspace.yaml` включён override `rollup: npm:@rollup/wasm-node@4.68.3`. Не удалять без проверки.
-3. **`pnpm` игнорирует postinstall `esbuild`** (`ERR_PNPM_IGNORED_BUILDS`) — на dev, build и тесты не влияет.
-4. **Нет Git** — истории изменений и `git diff` нет; откат только вручную.
-5. **Домашний каталог недоступен на запись** — `pnpm-store` лежит внутри проекта (`.pnpm-store/`), `node_modules` ссылается на него. В архив не попадает.
-6. **Chrome headless требует флагов:** `--headless=new --no-sandbox --disable-setuid-sandbox --disable-gpu-sandbox --in-process-gpu --disable-dev-shm-usage --disable-crash-reporter`. Chrome не входит в проект.
+3. **Build-скрипт `esbuild` отключён явно** через `allowBuilds: esbuild: false` в `pnpm-workspace.yaml`; на dev, build и тесты не влияет.
+4. **Git настроен:** локальный репозиторий, ветка `main`, `origin` на GitHub; история и `git diff` доступны.
+5. **Домашний каталог недоступен на запись в DSH** — `pnpm-store` лежит внутри проекта (`.pnpm-store/`), `node_modules` ссылается на него. В архив не попадает; в CI домашний каталог раннера доступен.
+6. **Браузеры:** локально Playwright использует установленный Google Chrome с `--no-sandbox --disable-crash-reporter`; в CI ставится Chromium Playwright. Chrome не входит в проект.
 7. **Ограничения `localStorage`:** ~5 МБ, очистка данных браузера удаляет всё, iOS Safari может вычищать хранилище при неактивности. Экспорт появится в MVP 3.
 
 ---
@@ -245,7 +284,7 @@ bash scripts/make-archive.sh
 
 - **MVP 2:** удаление препарата (F2-01), комментарий (F2-02), интервальное расписание (F2-03), несколько расписаний (F2-04), «Отложено» с переносом (F2-05), история (F2-06), редактирование и удаление профиля (F2-07).
 - **MVP 3:** фото упаковок (F3-01), расширенные фильтры (F3-02), экспорт/импорт JSON (F3-03), дополнительные настройки (F3-04).
-- **Технические долги:** e2e-тесты в репозитории, проверка переполнения `localStorage`, полный аудит доступности, миграции схемы.
+- **Технические долги:** расширение E2E (негативные сценарии, календарь/история, кросс-браузерность), проверка переполнения `localStorage`, полный аудит доступности, миграции схемы, обновление `make-archive.sh` для включения Playwright-файлов при необходимости.
 - **Вход:** остаётся демонстрационным по требованию задания. Настоящая авторизация и синхронизация — только вместе с сервером, что выходит за границы проекта.
 
 ---
@@ -258,4 +297,5 @@ bash scripts/make-archive.sh
 - Не менять пять ключей данных `medday:v1:*` без миграции: в них лежат профили, препараты и отметки.
 - Не хранить пароль открытым текстом и не заявлять защиту, которой нет.
 - После любых изменений прогонять `pnpm test`, `pnpm typecheck`, `pnpm build`.
+- После публикации прогонять `pnpm test:e2e` (в CI — job `smoke`).
 - Перед сдачей пересобирать архив и проверять его состав.

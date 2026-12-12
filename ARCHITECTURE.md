@@ -2,7 +2,8 @@
 
 **Версия:** 1.0
 **Дата:** 2026-11-22
-**Статус:** соответствует итоговой сдаче ИДЗ1–2 (авторизация, хранение, сценарий).
+**Обновлено:** 2026-12-12 — Playwright, GitHub Pages, CI.
+**Статус:** соответствует итоговой сдаче ИДЗ1–2; добавлены Playwright smoke-тест и публикация через GitHub Pages.
 **Источники требований:** [PRD.md](./PRD.md) (v0.4), [DESIGN.md](./DESIGN.md) (v1.1).
 
 ---
@@ -32,10 +33,11 @@
 | Стили | обычный CSS, CSS-переменные (`src/styles.css`) |
 | Состояние | `useState` + `useMemo` в `App.tsx`, без стейт-менеджера и роутера |
 | Хранение | `localStorage`, 6 ключей `medday:v1:*` |
-| Тесты | Vitest 3 + jsdom + @testing-library/react |
+| Тесты | Vitest 3 + jsdom + @testing-library/react; Playwright 1.66 для E2E |
+| CI и публикация | GitHub Actions → GitHub Pages |
 | Внешние сервисы | отсутствуют (ни БД, ни API, ни шрифтов) |
 
-Зависимости рантайма — только `react` и `react-dom`. Новых зависимостей в этой итерации не добавлено.
+Зависимости рантайма — только `react` и `react-dom`. Для E2E добавлена dev-зависимость `@playwright/test`.
 
 ---
 
@@ -63,9 +65,10 @@ MedDay/
 │   │   ├── DisclaimerModal.tsx модалка первого запуска
 │   │   ├── BrandMark.tsx       знак-солнце
 │   │   └── Icon.tsx            инлайновые SVG-иконки
-│   ├── schedule.test.ts        16 юнит-тестов логики
-│   ├── auth.test.ts            6 тестов авторизации
-│   └── App.test.tsx            7 UI-тестов, включая вход и сохранность данных
+│   └── **/*.test.ts(x)         14 тестовых файлов Vitest (148 тестов)
+├── e2e/smoke.spec.ts           Playwright smoke-тест опубликованной версии
+├── playwright.config.ts        конфигурация Playwright (Chrome локально / Chromium в CI)
+├── .github/workflows/deploy-pages.yml  CI: build → deploy → smoke
 ├── docs/design/*.png           скриншоты ключевых состояний
 ├── scripts/make-archive.sh     сборка сдаточного архива
 └── PRD.md · DESIGN.md · ARCHITECTURE.md · REFLECTION.md · HANDOFF.md · README.md
@@ -342,8 +345,8 @@ main.tsx
 4. **Вход — не защита.** Демо-пароль известен и написан на форме; данные в `localStorage` доступны любому, у кого есть доступ к устройству.
 5. **Нет миграций.** `schemaVersion: 1` зафиксирован; слоя миграций нет.
 6. **Валидация данных верхнего уровня** (см. 5.3).
-7. **Нет e2e-тестов в репозитории:** браузерная проверка выполнялась временным скриптом вне проекта.
-8. **Среда:** системного Node.js нет, используется встроенный рантайм; нативные модули rollup отключены через `pnpm-workspace.yaml` (WASM-сборка).
+7. **E2E-тесты:** один Playwright smoke-тест (`e2e/smoke.spec.ts`) проверяет опубликованную версию; локально используется установленный Google Chrome, в CI — Chromium Playwright.
+8. **Среда:** локально системного Node.js нет, используется встроенный рантайм; в CI — Node.js 24 и pnpm 11.28.5. Нативные модули rollup отключены через `pnpm-workspace.yaml` (WASM-сборка).
 
 ---
 
@@ -366,10 +369,29 @@ main.tsx
 | Что | Как | Результат |
 |---|---|---|
 | Типы | `pnpm typecheck` | 0 ошибок |
-| Логика | `pnpm test` | 29 тестов: 16 `schedule`, 6 `auth`, 7 `App` |
+| Логика | `pnpm test` | 148 тестов, 14 файлов Vitest |
+| E2E | `pnpm test:e2e` | 1 smoke-тест Playwright — passed |
 | Сборка | `pnpm build` | успешно |
-| Вход и данные | headless Chrome через CDP | 38 проверок: форма, ошибка пароля, сессия, перезагрузка, перезапуск браузера, выход, сохранность данных |
-| Сеть | CDP Network | ни одного запроса за пределы `127.0.0.1:5173` |
-| Консоль | CDP Runtime/Log | 0 ошибок |
+| Публикация | GitHub Actions | build, deploy, smoke — success; сайт отвечает 200 |
+| Ручной прогон (исторический, до Playwright) | headless Chrome через CDP | 38 проверок: форма, ошибка пароля, сессия, перезагрузка, перезапуск браузера, выход, сохранность данных |
+| Сеть и консоль в том же прогоне | CDP Network/Runtime | 0 внешних запросов; 0 ошибок консоли |
 
 Подробности прогонов — в [HANDOFF.md](./HANDOFF.md), раздел «Результаты проверок».
+
+---
+
+## 12. E2E и публикация
+
+**Playwright.** Один smoke-тест в `e2e/smoke.spec.ts` проверяет основной сценарий на опубликованном приложении: вход `demo` / `medday`, дисклеймер, создание профиля и препарата, отметку «Принято» и сохранение после перезагрузки. Конфигурация — `playwright.config.ts`, `testDir: './e2e'`, один worker, без локального `webServer`.
+
+- Локально по умолчанию используется установленный Google Chrome: `channel: 'chrome'` и аргументы `--no-sandbox`, `--disable-crash-reporter` (macOS-среда DSH).
+- В CI задаётся `PW_BROWSER=chromium`: `channel` и macOS-аргументы не применяются, используется Chromium, установленный Playwright.
+- `BASE_URL` переопределяет адрес приложения; по умолчанию — `https://kkrasheninnikova2006.github.io/MedDay/`.
+
+**GitHub Actions.** Workflow `.github/workflows/deploy-pages.yml` запускается при push в `main` и вручную. Jobs:
+
+1. `build` — установка зависимостей, 148 Vitest-тестов, production-сборка и артефакт для Pages;
+2. `deploy` — публикация артефакта на GitHub Pages;
+3. `smoke` — `needs: deploy`, установка Chromium с системными зависимостями, ожидание доступности URL (не более 20 попыток), `pnpm test:e2e` против опубликованного адреса и выгрузка `playwright-report/` и `test-results/` при падении.
+
+Smoke не запускается до успешного `deploy`. Секреты не используются: тест работает с демонстрационными данными из `e2e/smoke.spec.ts`.

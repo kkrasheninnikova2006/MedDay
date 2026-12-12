@@ -12,9 +12,20 @@
 
 Вход демонстрационный: реквизиты проверяются локально, в браузере, и **не защищают данные**. Подробности — в [ARCHITECTURE.md](./ARCHITECTURE.md), раздел 6.
 
+## Публикация
+
+Приложение опубликовано на GitHub Pages:
+
+**https://kkrasheninnikova2006.github.io/MedDay/**
+
+Публикация автоматическая: push в `main` запускает
+[Deploy to GitHub Pages](https://github.com/kkrasheninnikova2006/MedDay/actions/workflows/deploy-pages.yml).
+После успешного деплоя workflow выполняет smoke-тест опубликованной версии.
+История запусков — в [GitHub Actions](https://github.com/kkrasheninnikova2006/MedDay/actions).
+
 ## Запуск
 
-Нужен Node.js 20+ и pnpm.
+Нужен Node.js 20.19+ или 22.12+ (в CI используется Node.js 24) и pnpm 11.28.5.
 
 ```bash
 pnpm install
@@ -28,10 +39,29 @@ pnpm dev          # http://127.0.0.1:5173/MedDay/
 | Команда | Что делает |
 |---|---|
 | `pnpm dev` | dev-сервер на `127.0.0.1:5173/MedDay/` |
-| `pnpm test` | 148 тестов (Vitest + jsdom) |
+| `pnpm test` | 148 тестов Vitest + jsdom |
+| `pnpm test:e2e` | 1 Playwright smoke-тест опубликованного приложения |
 | `pnpm typecheck` | `tsc --noEmit` |
 | `pnpm build` | проверка типов и сборка в `dist/` |
 | `pnpm preview` | предпросмотр собранной версии |
+
+## Тестирование
+
+- `pnpm test` — 148 unit/integration-тестов Vitest в jsdom.
+- `pnpm test:e2e` — один Playwright smoke-тест против опубликованного адреса.
+
+Локально Playwright по умолчанию использует установленный Google Chrome
+(`channel: 'chrome'`); macOS-флаги уже заданы в `playwright.config.ts`.
+Для запуска на Chromium Playwright:
+
+```bash
+pnpm exec playwright install chromium
+PW_BROWSER=chromium pnpm test:e2e
+```
+
+Адрес приложения можно переопределить:
+`BASE_URL=http://127.0.0.1:5173/MedDay/ pnpm test:e2e`.
+В CI используется Chromium, `PW_BROWSER=chromium` задаётся в workflow.
 
 ## Структура
 
@@ -44,6 +74,9 @@ src/
   types.ts             доменные типы
   styles.css           дизайн-система «Тихий день»
   components/          экраны и элементы интерфейса
+e2e/smoke.spec.ts      Playwright smoke-тест
+playwright.config.ts   конфигурация Playwright
+.github/workflows/     CI: deploy-pages.yml (build → deploy → smoke)
 docs/design/           скриншоты ключевых состояний
 scripts/make-archive.sh сборка сдаточного архива
 ```
