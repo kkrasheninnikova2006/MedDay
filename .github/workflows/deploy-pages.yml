@@ -59,3 +59,60 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
+
+  smoke:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      PW_BROWSER: "chromium"
+      BASE_URL: "https://kkrasheninnikova2006.github.io/MedDay/"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11.28.5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Chromium for Playwright
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Wait for GitHub Pages
+        run: |
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent --show-error --location --max-time 10 "$BASE_URL" -o /dev/null; then
+              echo "GitHub Pages is available (attempt $attempt)"
+              exit 0
+            fi
+            echo "Attempt $attempt failed; retrying in 6 seconds..."
+            sleep 6
+          done
+          echo "GitHub Pages did not become available" >&2
+          exit 1
+
+      - name: Run smoke tests
+        run: pnpm test:e2e
+
+      - name: Upload Playwright artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+          if-no-files-found: ignore

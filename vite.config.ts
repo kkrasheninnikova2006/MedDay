@@ -15,6 +15,6 @@ export default defineConfig({
   test: {
     // Сдаточный архив лежит внутри проекта и содержит копии файлов тестов:
     // запускаем только тесты из src, иначе один и тот же набор считается дважды.
-    exclude: ['**/node_modules/**', '**/dist/**', '**/archive/**', '**/.pnpm-store/**'],
+    exclude: ['**/node_modules/**', '**/dist/**', '**/archive/**', '**/.pnpm-store/**', '**/e2e/**'],
   },
 });
