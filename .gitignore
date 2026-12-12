@@ -1,0 +1,72 @@
+# .gitignore — MedDay
+# Что не попадает в репозиторий и почему.
+# Git установлен, репозиторий инициализирован (ветка main). Правила проверены по
+# выводу `git status --short --untracked-files=all`: node_modules, .pnpm-store,
+# dist, archive, .tmp-design, .DS_Store и ИДЗ1-2.pdf в список не попадают.
+# Перед каждым коммитом проверяйте, что в индексе нет ничего лишнего.
+
+# --- Зависимости и кэш пакетного менеджера ---
+# node_modules и .pnpm-store лежат внутри проекта (домашний каталог недоступен на
+# запись), вместе это ~270 МБ — в репозитории им не место.
+node_modules/
+.pnpm-store/
+.pnpm-debug.log*
+
+# --- Результаты сборки ---
+# dist пересобирается командой `pnpm build`; CI собирает его заново.
+dist/
+dist-ssr/
+build/
+*.tsbuildinfo
+
+# --- Сдаточные и временные артефакты проекта ---
+# archive/ — результат scripts/make-archive.sh (~4 МБ, содержит копию исходников).
+# .tmp-design/ — временные профили браузера для дизайн/a11y-проверок (~109 МБ,
+#                могут содержать cookie и localStorage прогонов).
+archive/
+.tmp-design/
+coverage/
+playwright-report/
+blob-report/
+test-results/
+playwright/.cache/
+
+# --- Материалы задания ---
+# PDF с условием ИДЗ — чужой документ, в публичном репозитории ему не место.
+# Остальные *.pdf намеренно не игнорируются: документация проекта может быть PDF.
+ИДЗ1-2.pdf
+
+# --- Переменные окружения и секреты ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+.npmrc
+.netrc
+
+# --- Логи и отладочный вывод ---
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# --- Служебные файлы ОС ---
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+ehthumbs.db
+desktop.ini
+
+# --- Настройки редакторов и IDE ---
+.vscode/
+.idea/
+.fleet/
+.history/
+*.swp
+*.swo
+*~
