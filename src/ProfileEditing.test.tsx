@@ -4,12 +4,14 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom/vitest';
 import App from './App';
-import { DEMO_LOGIN, DEMO_PASSWORD } from './auth';
+import { ACCOUNT_DEMO_ID, DEMO_LOGIN, DEMO_PASSWORD } from './auth';
 import { todayISO, weekdayIndex } from './schedule';
-import { STORAGE_KEYS } from './storage';
+import { accountStorageKeys } from './storage';
 import { WEEKDAY_LABELS } from './types';
 
 type User = ReturnType<typeof userEvent.setup>;
+
+const demoKeys = accountStorageKeys(ACCOUNT_DEMO_ID);
 
 beforeEach(() => {
   localStorage.clear();
@@ -45,7 +47,7 @@ describe('Редактирование профиля', () => {
     await user.selectOptions(screen.getByLabelText('Родство (необязательно)'), 'child');
     await user.click(screen.getByRole('button', { name: 'Сохранить' }));
 
-    const createdProfiles = JSON.parse(localStorage.getItem(STORAGE_KEYS.profiles) ?? '[]') as Array<{
+    const createdProfiles = JSON.parse(localStorage.getItem(demoKeys.profiles) ?? '[]') as Array<{
       id: string;
       createdAt: string;
     }>;
@@ -65,7 +67,7 @@ describe('Редактирование профиля', () => {
     const dose = screen.getByLabelText('Приём 08:00, Амоксициллин');
     await user.click(within(dose).getByRole('button', { name: 'Принято' }));
     await waitFor(() => {
-      const records = JSON.parse(localStorage.getItem(STORAGE_KEYS.records) ?? '{}') as Record<
+      const records = JSON.parse(localStorage.getItem(demoKeys.records) ?? '{}') as Record<
         string,
         { profileId: string }
       >;
@@ -88,7 +90,7 @@ describe('Редактирование профиля', () => {
     await user.click(screen.getByRole('button', { name: 'Сохранить' }));
 
     await waitFor(() => {
-      const profiles = JSON.parse(localStorage.getItem(STORAGE_KEYS.profiles) ?? '[]') as Array<{
+      const profiles = JSON.parse(localStorage.getItem(demoKeys.profiles) ?? '[]') as Array<{
         id: string;
         name: string;
         color: string;
@@ -108,13 +110,13 @@ describe('Редактирование профиля', () => {
     expect(screen.getByRole('combobox')).toHaveDisplayValue('Сынок');
     expect(screen.getByText('Другое')).toBeInTheDocument();
 
-    const medications = JSON.parse(localStorage.getItem(STORAGE_KEYS.medications) ?? '[]') as Array<{
+    const medications = JSON.parse(localStorage.getItem(demoKeys.medications) ?? '[]') as Array<{
       profileId: string;
     }>;
     expect(medications).toHaveLength(1);
     expect(medications[0].profileId).toBe(profileId);
 
-    const records = JSON.parse(localStorage.getItem(STORAGE_KEYS.records) ?? '{}') as Record<
+    const records = JSON.parse(localStorage.getItem(demoKeys.records) ?? '{}') as Record<
       string,
       { profileId: string }
     >;

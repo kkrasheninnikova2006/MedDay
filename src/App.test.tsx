@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom/vitest';
 import App from './App';
-import { AUTH_KEY, DEMO_LOGIN, DEMO_PASSWORD } from './auth';
+import { ACCOUNT_DEMO_ID, AUTH_KEY, DEMO_LOGIN, DEMO_PASSWORD } from './auth';
+import { MIGRATION_MARKER_KEY } from './migration';
 import { todayISO, weekdayIndex } from './schedule';
-import { STORAGE_KEYS } from './storage';
+import { STORAGE_KEYS, accountStorageKeys } from './storage';
 import { WEEKDAY_LABELS } from './types';
 
 type User = ReturnType<typeof userEvent.setup>;
+
+const demoKeys = accountStorageKeys(ACCOUNT_DEMO_ID);
 
 beforeEach(() => {
   localStorage.clear();
@@ -96,7 +99,9 @@ describe('MedDay MVP 1', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.getByText('Профилей пока нет')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Сегодня' })).toBeInTheDocument();
-    expect(localStorage.getItem(STORAGE_KEYS.settings)).toContain('"onboardingShown":true');
+    await waitFor(() =>
+      expect(localStorage.getItem(demoKeys.settings)).toContain('"onboardingShown":true'),
+    );
   });
 
   it('проверяет валидацию формы препарата', async () => {
@@ -177,9 +182,11 @@ describe('MedDay MVP 1', () => {
     await user.click(within(doses[0]).getByRole('button', { name: 'Принято' }));
     expect(within(doses[0]).getByRole('button', { name: 'Принято' })).toHaveAttribute('aria-pressed', 'false');
 
-    // 7. Данные записаны в localStorage
-    expect(localStorage.getItem(STORAGE_KEYS.medications)).toContain('Амоксициллин');
-    expect(localStorage.getItem(STORAGE_KEYS.records)).toContain('"status":"skipped"');
+    // 7. Данные записаны в account-scoped localStorage (acc-demo)
+    await waitFor(() => {
+      expect(localStorage.getItem(demoKeys.medications)).toContain('Амоксициллин');
+      expect(localStorage.getItem(demoKeys.records)).toContain('"status":"skipped"');
+    });
 
     // 8. Сохранение после перезагрузки: сессия и данные на месте
     first.unmount();
@@ -242,7 +249,8 @@ describe('MedDay MVP 1', () => {
     await user.click(screen.getByRole('button', { name: 'Выйти' }));
 
     expect(await screen.findByRole('heading', { name: 'Вход' })).toBeInTheDocument();
-    expect(localStorage.getItem(STORAGE_KEYS.profiles)).toContain('Сын');
+    await waitFor(() => expect(localStorage.getItem(demoKeys.profiles)).toContain('Сын'));
+    expect(JSON.parse(localStorage.getItem(AUTH_KEY) ?? '{}').session).toBeNull();
 
     await signIn(user);
     expect(screen.getByRole('heading', { name: 'Сегодня' })).toBeInTheDocument();
@@ -272,6 +280,13 @@ describe('MedDay MVP 1', () => {
       STORAGE_KEYS.meta,
       JSON.stringify({ schemaVersion: 1, activeProfileId: 'p-legacy', createdAt, lastSavedAt: createdAt }),
     );
+    const legacy = {
+      meta: localStorage.getItem(STORAGE_KEYS.meta),
+      profiles: profilesJson,
+      medications: medicationsJson,
+      records: localStorage.getItem(STORAGE_KEYS.records),
+      settings: localStorage.getItem(STORAGE_KEYS.settings),
+    };
 
     const user = userEvent.setup();
     render(<App />);
@@ -280,14 +295,33 @@ describe('MedDay MVP 1', () => {
     expect(screen.getByRole('combobox')).toHaveDisplayValue('Бабушка');
     expect(screen.getByLabelText('Приём 08:00, Аспирин')).toBeInTheDocument();
 
-    // Пять исходных ключей не удалены и не перезаписаны пустыми значениями
-    expect(localStorage.getItem(STORAGE_KEYS.profiles)).toBe(profilesJson);
-    expect(localStorage.getItem(STORAGE_KEYS.medications)).toBe(medicationsJson);
+    // Данные перенесены в namespace acc-demo и доступны приложению.
+    await waitFor(() => {
+      const migrated = JSON.parse(localStorage.getItem(demoKeys.profiles) ?? '[]') as Array<{
+        id: string;
+        name: string;
+      }>;
+      expect(migrated).toHaveLength(1);
+      expect(migrated[0]).toMatchObject({ id: 'p-legacy', name: 'Бабушка' });
+    });
+    const migratedMedications = JSON.parse(localStorage.getItem(demoKeys.medications) ?? '[]') as Array<{
+      id: string;
+    }>;
+    expect(migratedMedications.map((item) => item.id)).toEqual(['m-legacy']);
+    expect(localStorage.getItem(MIGRATION_MARKER_KEY)).not.toBeNull();
+
+    // Пять legacy-ключей не удалены и не перезаписаны.
+    expect(localStorage.getItem(STORAGE_KEYS.meta)).toBe(legacy.meta);
+    expect(localStorage.getItem(STORAGE_KEYS.profiles)).toBe(legacy.profiles);
+    expect(localStorage.getItem(STORAGE_KEYS.medications)).toBe(legacy.medications);
+    expect(localStorage.getItem(STORAGE_KEYS.records)).toBe(legacy.records);
+    expect(localStorage.getItem(STORAGE_KEYS.settings)).toBe(legacy.settings);
     expect(localStorage.getItem(AUTH_KEY)).toContain(DEMO_LOGIN);
   });
 
   it('показывает экран восстановления при повреждённых данных', async () => {
-    localStorage.setItem(STORAGE_KEYS.profiles, '{не-json');
+    const raw = '{не-json';
+    localStorage.setItem(STORAGE_KEYS.profiles, raw);
     const user = userEvent.setup();
     render(<App />);
 
@@ -297,5 +331,8 @@ describe('MedDay MVP 1', () => {
     await user.click(screen.getByRole('button', { name: 'Сбросить данные' }));
 
     expect(screen.getByText('Профилей пока нет')).toBeInTheDocument();
+    await waitFor(() => expect(localStorage.getItem(demoKeys.profiles)).toBe('[]'));
+    expect(localStorage.getItem(STORAGE_KEYS.profiles)).toBe(raw);
+    expect(localStorage.getItem(MIGRATION_MARKER_KEY)).not.toBeNull();
   });
 });

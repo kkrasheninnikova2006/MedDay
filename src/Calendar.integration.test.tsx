@@ -4,12 +4,14 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom/vitest';
 import App from './App';
-import { DEMO_LOGIN, DEMO_PASSWORD } from './auth';
+import { ACCOUNT_DEMO_ID, DEMO_LOGIN, DEMO_PASSWORD } from './auth';
 import { addDays, todayISO } from './schedule';
-import { STORAGE_KEYS } from './storage';
+import { STORAGE_KEYS, accountStorageKeys } from './storage';
 import type { DoseRecord, Medication, Profile } from './types';
 
 type User = ReturnType<typeof userEvent.setup>;
+
+const demoKeys = accountStorageKeys(ACCOUNT_DEMO_ID);
 
 const CREATED_AT = '2026-11-01T10:00:00.000Z';
 
@@ -122,7 +124,7 @@ describe('навигация и календарь в приложении', () 
     render(<App />);
     await signIn(user);
 
-    await waitFor(() => expect(localStorage.getItem(STORAGE_KEYS.records)).toBe('{}'));
+    await waitFor(() => expect(localStorage.getItem(demoKeys.records)).toBe('{}'));
 
     await user.click(screen.getByRole('button', { name: 'Календарь' }));
     expect(screen.getByLabelText('Приём 08:00, Амоксициллин')).toBeInTheDocument();
@@ -135,7 +137,7 @@ describe('навигация и календарь в приложении', () 
     await user.click(screen.getByRole('button', { name: 'Перейти к сегодняшнему дню' }));
     await user.click(screen.getByRole('button', { name: 'Месяц' }));
 
-    expect(localStorage.getItem(STORAGE_KEYS.records)).toBe('{}');
+    expect(localStorage.getItem(demoKeys.records)).toBe('{}');
   });
 
   it('показывает расписание активного профиля и обновляет его при переключении', async () => {
@@ -186,13 +188,13 @@ describe('навигация и календарь в приложении', () 
     expect(screen.getByText(/Будущая дата доступна только для просмотра/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Принято' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Пропущено' })).not.toBeInTheDocument();
-    expect(localStorage.getItem(STORAGE_KEYS.records)).toBe('{}');
+    expect(localStorage.getItem(demoKeys.records)).toBe('{}');
 
     // Текущая дата по-прежнему доступна для отметки.
     await user.click(screen.getByRole('button', { name: 'Перейти к сегодняшнему дню' }));
     await user.click(screen.getByRole('button', { name: 'Принято' }));
     await waitFor(() =>
-      expect(localStorage.getItem(STORAGE_KEYS.records)).toContain('"status":"taken"'),
+      expect(localStorage.getItem(demoKeys.records)).toContain('"status":"taken"'),
     );
   });
 
@@ -227,7 +229,7 @@ describe('навигация и календарь в приложении', () 
     await user.click(screen.getByRole('button', { name: 'Всё время' }));
     expect(screen.getAllByRole('article')).toHaveLength(3);
 
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.records) ?? '{}')).toEqual(records);
+    expect(JSON.parse(localStorage.getItem(demoKeys.records) ?? '{}')).toEqual(records);
   });
 
   it('показывает снапшот отметки и помечает приём вне текущего расписания', async () => {
@@ -305,6 +307,6 @@ describe('навигация и календарь в приложении', () 
     await user.click(screen.getByRole('button', { name: 'История' }));
 
     expect(screen.getByText('Отметок пока нет')).toBeInTheDocument();
-    expect(localStorage.getItem(STORAGE_KEYS.records)).toBe('{}');
+    expect(localStorage.getItem(demoKeys.records)).toBe('{}');
   });
 });

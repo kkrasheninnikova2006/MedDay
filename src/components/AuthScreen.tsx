@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { AUTH_DELAY_MS, DEMO_LOGIN, DEMO_PASSWORD } from '../auth';
+import { AUTH_DELAY_MS, DEMO2_LOGIN, DEMO2_PASSWORD, DEMO_LOGIN, DEMO_PASSWORD } from '../auth';
 import BrandMark from './BrandMark';
 
 interface AuthScreenProps {
@@ -138,8 +138,9 @@ export default function AuthScreen({ initialLogin, onSignIn }: AuthScreenProps) 
         </form>
 
         <p className="auth__hint">
-          Демо-доступ: <b>{DEMO_LOGIN}</b> / <b>{DEMO_PASSWORD}</b>. Данные хранятся только в этом браузере. Вход не
-          защищает их паролем: любой, у кого есть доступ к устройству, может открыть приложение.
+          Демо-доступ: <b>{DEMO_LOGIN}</b> / <b>{DEMO_PASSWORD}</b> или <b>{DEMO2_LOGIN}</b> /{' '}
+          <b>{DEMO2_PASSWORD}</b>. Данные хранятся только в этом браузере. Вход не защищает их паролем: любой, у кого
+          есть доступ к устройству, может открыть приложение.
         </p>
       </main>
     </div>

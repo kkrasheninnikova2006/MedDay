@@ -10,17 +10,59 @@ import type {
   UUID,
 } from './types';
 
-const PREFIX = 'medday:v1:';
+const LEGACY_PREFIX = 'medday:v1:';
+const ACCOUNT_PREFIX = 'medday:v2:';
 
-export const STORAGE_KEYS = {
-  meta: `${PREFIX}meta`,
-  profiles: `${PREFIX}profiles`,
-  medications: `${PREFIX}medications`,
-  records: `${PREFIX}records`,
-  settings: `${PREFIX}settings`,
+/**
+ * Ключи данных до появления аккаунтов. Используются только как источник
+ * миграции: приложение их не читает и не изменяет.
+ */
+export const LEGACY_STORAGE_KEYS = {
+  meta: `${LEGACY_PREFIX}meta`,
+  profiles: `${LEGACY_PREFIX}profiles`,
+  medications: `${LEGACY_PREFIX}medications`,
+  records: `${LEGACY_PREFIX}records`,
+  settings: `${LEGACY_PREFIX}settings`,
 } as const;
 
-const ALL_KEYS: string[] = Object.values(STORAGE_KEYS);
+/**
+ * @deprecated Временный алиас legacy-ключей для совместимости импортов в тестах.
+ * Рабочий код обязан использовать `accountStorageKeys(accountId)`.
+ */
+export const STORAGE_KEYS = LEGACY_STORAGE_KEYS;
+
+/** Сущности, которые хранятся отдельно для каждого аккаунта. */
+export const STORAGE_FIELDS = ['meta', 'profiles', 'medications', 'records', 'settings'] as const;
+
+export type StorageField = (typeof STORAGE_FIELDS)[number];
+
+export type AccountStorageKeys = Record<StorageField, string>;
+
+/**
+ * Временное значение по умолчанию для этапа 1: App.tsx ещё не передаёт
+ * идентификатор аккаунта. На этапе 2 параметр станет обязательным.
+ */
+export const DEFAULT_ACCOUNT_ID: UUID = 'acc-demo';
+
+/**
+ * Ключи данных аккаунта в изолированном пространстве `medday:v2:<accountId>:*`.
+ * Пустой идентификатор запрещён: иначе можно случайно попасть в чужое или
+ * общее пространство имён.
+ */
+export function accountStorageKeys(accountId: UUID): AccountStorageKeys {
+  if (typeof accountId !== 'string' || accountId.trim().length === 0) {
+    throw new Error('accountStorageKeys: идентификатор аккаунта должен быть непустой строкой');
+  }
+
+  const prefix = `${ACCOUNT_PREFIX}${accountId}:`;
+  return {
+    meta: `${prefix}meta`,
+    profiles: `${prefix}profiles`,
+    medications: `${prefix}medications`,
+    records: `${prefix}records`,
+    settings: `${prefix}settings`,
+  };
+}
 
 export const STORAGE_UNAVAILABLE_MESSAGE =
   'Не удалось сохранить данные в браузере: локальное хранилище недоступно или переполнено. Уже сохранённые данные не изменены.';
@@ -182,13 +224,19 @@ export interface LoadResult {
 }
 
 /**
- * Читает состояние из localStorage. Битые или неожиданные данные не роняют
- * приложение: возвращается пустое состояние и флаг corrupted.
+ * Читает состояние аккаунта из его v2-пространства ключей. Legacy-ключи
+ * (`medday:v1:*`) не читаются: их переносит отдельная миграция.
+ * Битые или неожиданные данные не роняют приложение: возвращается пустое
+ * состояние и флаг corrupted.
+ *
+ * @param accountId идентификатор аккаунта; на этапе 1 допускается значение
+ * по умолчанию, на этапе 2 параметр станет обязательным.
  */
-export function loadState(): LoadResult {
+export function loadState(accountId: UUID = DEFAULT_ACCOUNT_ID): LoadResult {
   const storage = getStorage();
   if (!storage) return { state: emptyState(), corrupted: false };
 
+  const keys = accountStorageKeys(accountId);
   let corrupted = false;
 
   const read = <T>(key: string, fallback: T, validate: (value: unknown) => value is T): T => {
@@ -215,16 +263,16 @@ export function loadState(): LoadResult {
 
   const base = emptyState();
   const parsedProfiles = parseProfiles(
-    read<unknown[]>(STORAGE_KEYS.profiles, [], isProfilesArray),
+    read<unknown[]>(keys.profiles, [], isProfilesArray),
   );
   const state: AppState = {
     profiles: parsedProfiles.profiles,
     quarantinedProfiles: parsedProfiles.quarantinedProfiles,
     profileOrder: parsedProfiles.profileOrder,
-    medications: read(STORAGE_KEYS.medications, base.medications, isMedications),
-    records: read(STORAGE_KEYS.records, base.records, isRecordObject),
-    settings: read(STORAGE_KEYS.settings, base.settings, isSettings),
-    meta: read(STORAGE_KEYS.meta, base.meta, isMeta),
+    medications: read(keys.medications, base.medications, isMedications),
+    records: read(keys.records, base.records, isRecordObject),
+    settings: read(keys.settings, base.settings, isSettings),
+    meta: read(keys.meta, base.meta, isMeta),
   };
 
   // Активным может быть только валидный профиль; карантинные и чужие id
@@ -245,30 +293,50 @@ export interface SaveResult {
   message?: string;
 }
 
-export function saveState(state: AppState): SaveResult {
+/**
+ * Сохраняет пять ключей аккаунта. Запись неатомарна: при обрыве часть ключей
+ * может остаться обновлённой, это известное ограничение localStorage.
+ * Legacy-ключи не читаются и не изменяются.
+ *
+ * Поддерживаются обе формы вызова: `saveState(state)` (временный мост для
+ * App.tsx на этапе 1) и `saveState(accountId, state)`.
+ */
+export function saveState(state: AppState): SaveResult;
+export function saveState(accountId: UUID, state: AppState): SaveResult;
+export function saveState(accountIdOrState: UUID | AppState, maybeState?: AppState): SaveResult {
+  const accountId = typeof accountIdOrState === 'string' ? accountIdOrState : DEFAULT_ACCOUNT_ID;
+  const state = (typeof accountIdOrState === 'string' ? maybeState : accountIdOrState) as AppState;
+
   const storage = getStorage();
   if (!storage) return { ok: false, message: STORAGE_UNAVAILABLE_MESSAGE };
 
+  const keys = accountStorageKeys(accountId);
   const meta: Meta = { ...state.meta, schemaVersion: 1, lastSavedAt: new Date().toISOString() };
   const storedProfiles = buildProfilesForStorage(state);
 
   try {
-    storage.setItem(STORAGE_KEYS.profiles, JSON.stringify(storedProfiles));
-    storage.setItem(STORAGE_KEYS.medications, JSON.stringify(state.medications));
-    storage.setItem(STORAGE_KEYS.records, JSON.stringify(state.records));
-    storage.setItem(STORAGE_KEYS.settings, JSON.stringify(state.settings));
-    storage.setItem(STORAGE_KEYS.meta, JSON.stringify(meta));
+    storage.setItem(keys.profiles, JSON.stringify(storedProfiles));
+    storage.setItem(keys.medications, JSON.stringify(state.medications));
+    storage.setItem(keys.records, JSON.stringify(state.records));
+    storage.setItem(keys.settings, JSON.stringify(state.settings));
+    storage.setItem(keys.meta, JSON.stringify(meta));
     return { ok: true };
   } catch {
     return { ok: false, message: STORAGE_UNAVAILABLE_MESSAGE };
   }
 }
 
-export function clearState(): void {
+/**
+ * Удаляет только пять ключей указанного аккаунта. Legacy-ключи и данные
+ * других аккаунтов не затрагиваются.
+ */
+export function clearState(accountId: UUID = DEFAULT_ACCOUNT_ID): void {
   const storage = getStorage();
   if (!storage) return;
+
+  const keys = accountStorageKeys(accountId);
   try {
-    for (const key of ALL_KEYS) storage.removeItem(key);
+    for (const field of STORAGE_FIELDS) storage.removeItem(keys[field]);
   } catch {
     // Ничего не делаем: сброс недоступного хранилища не является ошибкой.
   }

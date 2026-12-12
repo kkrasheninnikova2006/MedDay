@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type {
   AppState,
@@ -13,8 +13,21 @@ import type {
 import { PROFILE_COLORS } from './types';
 import { generateDayOccurrences, normalizeTimes, todayISO } from './schedule';
 import { clearState, emptyState, loadState, newId, saveState } from './storage';
-import { loadAuth, saveAuth, signIn as applySignIn, signOut as applySignOut, verifyCredentials } from './auth';
-import type { AuthState } from './auth';
+import {
+  ACCOUNT_DEMO_ID,
+  FIXED_ACCOUNTS,
+  clearAuthBlock,
+  isAuthBlocked,
+  loadAuth,
+  reconcileAuthState,
+  repairCorruptedAuth,
+  saveAuth,
+  signIn as applySignIn,
+  signOut as applySignOut,
+  verifyCredentials,
+} from './auth';
+import type { AuthSaveResult, AuthState } from './auth';
+import { migrateLegacyToAccDemo } from './migration';
 import AuthScreen from './components/AuthScreen';
 import TodayScreen from './components/TodayScreen';
 import CalendarScreen from './components/CalendarScreen';
@@ -46,17 +59,210 @@ const TAB_ICONS = {
 
 const APP_VERSION = '0.1.0';
 
+type BlockedKind =
+  | 'auth-blocked'
+  | 'auth-unreadable'
+  | 'auth-corrupted'
+  | 'repair-failed'
+  | 'reconcile-conflict'
+  | 'auth-save-failed'
+  | 'migration-conflict'
+  | 'migration-error'
+  | 'unknown-account'
+  | 'internal-error';
+
+type BlockedAction = 'repair' | 'retry';
+
+interface BlockedBoot {
+  status: 'blocked';
+  kind: BlockedKind;
+  title: string;
+  message: string;
+  details: string[];
+  action: BlockedAction;
+}
+
+interface LoginBoot {
+  status: 'login';
+  auth: AuthState;
+}
+
+interface ReadyBoot {
+  status: 'ready';
+  auth: AuthState;
+  accountId: UUID;
+  state: AppState;
+  corrupted: boolean;
+}
+
+type BootState = { status: 'loading' } | LoginBoot | ReadyBoot | BlockedBoot;
+
+function blockedBoot(
+  kind: BlockedKind,
+  title: string,
+  message: string,
+  details: string[] = [],
+  action: BlockedAction = 'retry',
+): BlockedBoot {
+  return { status: 'blocked', kind, title, message, details, action };
+}
+
+function blockedFromSaveFailure(saved: AuthSaveResult): BlockedBoot {
+  if (saved.blocked) {
+    return blockedBoot(
+      'auth-blocked',
+      'Авторизация заблокирована',
+      saved.message ?? 'Не удалось ни сохранить, ни восстановить данные входа.',
+      [`Статус: ${saved.status}`],
+    );
+  }
+
+  return blockedBoot(
+    'auth-save-failed',
+    'Не удалось сохранить данные входа',
+    saved.message ?? 'Запись не подтверждена, изменения не применены.',
+    [`Статус: ${saved.status}`],
+  );
+}
+
+/** Единственный допустимый источник accountId — фиксированный реестр. */
+function resolveFixedAccountId(candidate: string): UUID | null {
+  const spec = FIXED_ACCOUNTS.find((item) => item.accountId === candidate);
+  return spec ? spec.accountId : null;
+}
+
+/**
+ * Последовательность запуска: чтение входа → сверка → сохранение сверки →
+ * (только для acc-demo) миграция legacy → загрузка состояния аккаунта.
+ * Любая проблема до загрузки данных возвращает блокирующее состояние.
+ */
+function runBootstrap(): BootState {
+  try {
+    if (isAuthBlocked()) {
+      return blockedBoot(
+        'auth-blocked',
+        'Авторизация заблокирована',
+        'Предыдущая запись данных входа не была подтверждена. Проверьте состояние и повторите попытку.',
+      );
+    }
+
+    const authLoad = loadAuth();
+
+    if (authLoad.problem === 'unreadable') {
+      return blockedBoot(
+        'auth-unreadable',
+        'Не удалось прочитать данные входа',
+        'Локальное хранилище недоступно. Данные профилей и препаратов не изменялись.',
+      );
+    }
+
+    if (authLoad.problem === 'corrupted') {
+      return blockedBoot(
+        'auth-corrupted',
+        'Данные входа повреждены',
+        'Ключ авторизации не изменён. Можно создать резервную копию исходной строки и безопасно восстановить вход.',
+        ['Повреждённый ключ: medday:v1:auth'],
+        'repair',
+      );
+    }
+
+    const reconciled = reconcileAuthState(authLoad.state);
+
+    if (reconciled.status === 'conflict') {
+      return blockedBoot(
+        'reconcile-conflict',
+        'Не удалось безопасно сопоставить аккаунты',
+        reconciled.conflict.message,
+        reconciled.conflict.accountIds.map((id) => `Запись: ${id}`),
+      );
+    }
+
+    let auth = reconciled.state;
+    if (reconciled.changed) {
+      const saved = saveAuth(auth);
+      if (!saved.ok || saved.status !== 'saved') {
+        return blockedFromSaveFailure(saved);
+      }
+    }
+
+    if (auth.session === null) {
+      return { status: 'login', auth };
+    }
+
+    const accountId = resolveFixedAccountId(auth.session.accountId);
+    if (accountId === null) {
+      return blockedBoot(
+        'unknown-account',
+        'Аккаунт не поддерживается',
+        'Сессия указывает на идентификатор вне фиксированного реестра. Загрузка данных остановлена.',
+        [`accountId: ${auth.session.accountId}`],
+      );
+    }
+
+    const spec = FIXED_ACCOUNTS.find((item) => item.accountId === accountId);
+    const account = auth.accounts.find((item) => item.id === accountId);
+    if (!spec || !account || account.login !== spec.login) {
+      return blockedBoot(
+        'unknown-account',
+        'Аккаунт не поддерживается',
+        'Запись аккаунта не соответствует фиксированному реестру. Загрузка данных остановлена.',
+        [`accountId: ${accountId}`],
+      );
+    }
+
+    // Legacy-данные принадлежат только acc-demo; для acc-demo-2 миграция не запускается.
+    if (accountId === ACCOUNT_DEMO_ID) {
+      const migration = migrateLegacyToAccDemo();
+
+      if (migration.status === 'conflict') {
+        return blockedBoot(
+          'migration-conflict',
+          'Данные не перенесены',
+          'Ключи аккаунта расходятся с legacy-источником. Ничего не изменено и не перезаписано.',
+          migration.fields.map((field) => `Ключ: ${field}`),
+        );
+      }
+
+      if (migration.status === 'error') {
+        return blockedBoot(
+          'migration-error',
+          'Не удалось перенести данные',
+          migration.message,
+          [
+            `Этап: ${migration.phase}`,
+            ...(migration.field ? [`Поле: ${migration.field}`] : []),
+          ],
+        );
+      }
+    }
+
+    const loaded = loadState(accountId);
+    return {
+      status: 'ready',
+      auth,
+      accountId,
+      state: loaded.state,
+      corrupted: loaded.corrupted,
+    };
+  } catch {
+    return blockedBoot(
+      'internal-error',
+      'Не удалось завершить запуск',
+      'При проверке данных произошла непредвиденная ошибка. Сохранённые данные не изменялись.',
+    );
+  }
+}
+
 export default function App() {
-  const [boot] = useState(loadState);
-  const [corrupted, setCorrupted] = useState(boot.corrupted);
-  const [state, setState] = useState<AppState>(boot.state);
-  // Вход хранится отдельным ключом и не влияет на данные профилей.
-  const [auth, setAuth] = useState<AuthState>(() => loadAuth().state);
-  const session = auth.session;
+  const [boot, setBoot] = useState<BootState>({ status: 'loading' });
+  const [state, setState] = useState<AppState>(() => emptyState());
+  const [loadedAccountId, setLoadedAccountId] = useState<UUID | null>(null);
+  const [corrupted, setCorrupted] = useState(false);
   const [tab, setTab] = useState<Tab>('today');
   const [form, setForm] = useState<FormState>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const bootstrapStarted = useRef(false);
 
   // Статусы «Ожидается» / «Без отметки» зависят от текущего времени,
   // поэтому раз в минуту пересчитываем представление.
@@ -65,12 +271,44 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, []);
 
+  /**
+   * Применяет результат bootstrap атомарно для React: состояние и его
+   * accountId выставляются вместе с boot, поэтому автосохранение не может
+   * сработать на пустом состоянии до загрузки данных.
+   */
+  function applyBoot(next: BootState) {
+    setBoot(next);
+    if (next.status === 'ready') {
+      setState(next.state);
+      setLoadedAccountId(next.accountId);
+      setCorrupted(next.corrupted);
+      return;
+    }
+
+    setState(emptyState());
+    setLoadedAccountId(null);
+    setCorrupted(false);
+    setForm(null);
+    setTab('today');
+  }
+
   useEffect(() => {
-    // До входа приложение ничего не записывает: существующие данные не трогаются.
-    if (!session || corrupted) return;
-    const result = saveState(state);
+    if (bootstrapStarted.current) return;
+    bootstrapStarted.current = true;
+    applyBoot(runBootstrap());
+  }, []);
+
+  useEffect(() => {
+    // Запись разрешена только для загруженного аккаунта. Любое промежуточное
+    // состояние (login/blocked/loading, смена аккаунта, повреждённые данные)
+    // блокирует автосохранение.
+    if (boot.status !== 'ready') return;
+    if (loadedAccountId !== boot.accountId) return;
+    if (corrupted) return;
+
+    const result = saveState(boot.accountId, state);
     if (!result.ok && result.message) setToast(result.message);
-  }, [state, corrupted, session]);
+  }, [boot, state, loadedAccountId, corrupted]);
 
   useEffect(() => {
     if (toast === null) return;
@@ -105,24 +343,66 @@ export default function App() {
     setToast(message);
   }
 
+  function handleRepairAuth() {
+    const result = repairCorruptedAuth();
+    if (!result.ok) {
+      applyBoot(
+        blockedBoot(
+          'repair-failed',
+          'Не удалось безопасно восстановить вход',
+          result.message,
+          [`Этап: ${result.phase}`],
+          'repair',
+        ),
+      );
+      return;
+    }
+
+    applyBoot(runBootstrap());
+  }
+
+  function handleBlockedAction() {
+    if (boot.status !== 'blocked') return;
+
+    if (boot.action === 'repair') {
+      handleRepairAuth();
+      return;
+    }
+
+    if (boot.kind === 'auth-blocked') clearAuthBlock();
+    applyBoot(runBootstrap());
+  }
+
   function handleSignIn(login: string, password: string): string | null {
-    const account = verifyCredentials(auth, login, password);
+    if (boot.status !== 'login') return 'Вход сейчас недоступен';
+    const account = verifyCredentials(boot.auth, login, password);
     if (!account) return 'Неверный логин или пароль';
-    const next = applySignIn(auth, account, login);
-    setAuth(next);
-    const result = saveAuth(next);
-    if (!result.ok && result.message) showToast(result.message);
+
+    const next = applySignIn(boot.auth, account, login);
+    const saved = saveAuth(next);
+    if (!saved.ok || saved.status !== 'saved') {
+      applyBoot(blockedFromSaveFailure(saved));
+      return null;
+    }
+
+    applyBoot(runBootstrap());
     return null;
   }
 
   function handleSignOut() {
-    const next = applySignOut(auth);
-    setAuth(next);
-    // Данные профилей, препаратов и отметок при выходе не изменяются.
-    const result = saveAuth(next);
-    if (!result.ok && result.message) showToast(result.message);
+    if (boot.status !== 'ready') return;
+
+    const next = applySignOut(boot.auth);
+    const saved = saveAuth(next);
+    if (!saved.ok || saved.status !== 'saved') {
+      applyBoot(blockedFromSaveFailure(saved));
+      return;
+    }
+
     setForm(null);
     setTab('today');
+    // Данные аккаунта при выходе не удаляются.
+    applyBoot(runBootstrap());
   }
 
   function handleCreateProfile(name: string, color: string, relation?: ProfileRelationship) {
@@ -257,7 +537,9 @@ export default function App() {
   }
 
   function handleResetData() {
-    clearState();
+    if (boot.status !== 'ready') return;
+    // Сброс касается только текущего аккаунта; legacy-ключи не удаляются.
+    clearState(boot.accountId);
     setState(emptyState());
     setCorrupted(false);
     setForm(null);
@@ -265,9 +547,49 @@ export default function App() {
     showToast('Данные сброшены');
   }
 
-  // Без сессии показывается только вход: ни шапки, ни профилей, ни приёмов.
-  if (!session) {
-    return <AuthScreen initialLogin={auth.lastLogin ?? ''} onSignIn={handleSignIn} />;
+  if (boot.status === 'loading') {
+    return (
+      <div className="app app--recovery">
+        <main className="app__main app__main--recovery">
+          <section className="recovery">
+            <h1 className="recovery__title">Проверяем данные входа</h1>
+            <p className="recovery__text">Это займёт мгновение: данные остаются в этом браузере.</p>
+          </section>
+        </main>
+      </div>
+    );
+  }
+
+  if (boot.status === 'blocked') {
+    return (
+      <div className="app app--recovery">
+        <main className="app__main app__main--recovery">
+          <section className="recovery" role="alert">
+            <span className="recovery__icon" aria-hidden="true">
+              <Icon name="alert" size={26} />
+            </span>
+            <h1 className="recovery__title">{boot.title}</h1>
+            <p className="recovery__text">{boot.message}</p>
+            {boot.details.map((detail) => (
+              <p className="recovery__text" key={detail}>
+                {detail}
+              </p>
+            ))}
+            <button type="button" className="btn btn--primary" onClick={handleBlockedAction}>
+              {boot.action === 'repair'
+                ? boot.kind === 'repair-failed'
+                  ? 'Повторить резервное копирование'
+                  : 'Создать резервную копию и восстановить'
+                : 'Повторить'}
+            </button>
+          </section>
+        </main>
+      </div>
+    );
+  }
+
+  if (boot.status === 'login') {
+    return <AuthScreen initialLogin={boot.auth.lastLogin ?? ''} onSignIn={handleSignIn} />;
   }
 
   if (corrupted) {
@@ -293,6 +615,7 @@ export default function App() {
   }
 
   const editingMedication = form && form.mode === 'edit' ? state.medications.find((item) => item.id === form.id) : undefined;
+  const accountLogin = boot.auth.accounts.find((account) => account.id === boot.accountId)?.login ?? '';
 
   return (
     <div className={`app${form ? ' app--form' : ''}`} style={profileStyle}>
@@ -417,7 +740,7 @@ export default function App() {
         ) : (
           <SettingsScreen
             version={APP_VERSION}
-            accountLogin={auth.accounts.find((account) => account.id === session.accountId)?.login ?? ''}
+            accountLogin={accountLogin}
             onSignOut={handleSignOut}
           />
         )}

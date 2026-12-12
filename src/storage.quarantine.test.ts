@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-  STORAGE_KEYS,
+  LEGACY_STORAGE_KEYS,
+  accountStorageKeys,
   clearState,
   emptyState,
   loadState,
@@ -10,18 +11,20 @@ import {
 import type { AppState } from './types';
 
 const CREATED_AT = '2026-11-01T10:00:00.000Z';
+const ACCOUNT = 'acc-demo';
+const keys = accountStorageKeys(ACCOUNT);
 
 function makeProfile(id: string, name: string, extra: Record<string, unknown> = {}) {
   return { id, name, color: '#3B5B92', createdAt: CREATED_AT, ...extra };
 }
 
 function seedProfiles(profiles: unknown[]): void {
-  localStorage.setItem(STORAGE_KEYS.profiles, JSON.stringify(profiles));
+  localStorage.setItem(keys.profiles, JSON.stringify(profiles));
 }
 
 function seedMeta(activeProfileId: unknown): void {
   localStorage.setItem(
-    STORAGE_KEYS.meta,
+    keys.meta,
     JSON.stringify({
       schemaVersion: 1,
       activeProfileId,
@@ -32,7 +35,7 @@ function seedMeta(activeProfileId: unknown): void {
 }
 
 function storedProfiles(): unknown[] {
-  return JSON.parse(localStorage.getItem(STORAGE_KEYS.profiles) ?? '[]') as unknown[];
+  return JSON.parse(localStorage.getItem(keys.profiles) ?? '[]') as unknown[];
 }
 
 beforeEach(() => {
@@ -46,7 +49,7 @@ describe('storage: карантин профилей', () => {
       { id: 'p-no-date', name: 'Без даты', color: '#123456' },
     ]);
 
-    const { state, corrupted } = loadState();
+    const { state, corrupted } = loadState(ACCOUNT);
 
     expect(corrupted).toBe(false);
     expect(state.profiles).toHaveLength(2);
@@ -77,7 +80,7 @@ describe('storage: карантин профилей', () => {
     const valid = makeProfile('p-ok', 'Валидный');
     seedProfiles([valid, ...invalid]);
 
-    const { state } = loadState();
+    const { state } = loadState(ACCOUNT);
 
     expect(state.profiles).toHaveLength(1);
     expect(state.profiles[0]).toMatchObject({ id: 'p-ok', name: 'Валидный' });
@@ -87,7 +90,7 @@ describe('storage: карантин профилей', () => {
       ...invalid.map((_, index) => ({ kind: 'quarantine' as const, key: index + 1 })),
     ]);
 
-    expect(saveState(state).ok).toBe(true);
+    expect(saveState(ACCOUNT, state).ok).toBe(true);
     expect(storedProfiles()).toEqual([valid, ...invalid]);
     // Новый id отсутствующему профилю не генерируется.
     expect(storedProfiles()[3]).not.toHaveProperty('id');
@@ -100,13 +103,13 @@ describe('storage: карантин профилей', () => {
     seedProfiles([first, second, other]);
     seedMeta('dup');
 
-    const { state } = loadState();
+    const { state } = loadState(ACCOUNT);
 
     expect(state.profiles.map((profile) => profile.id)).toEqual(['other']);
     expect(state.quarantinedProfiles.map((item) => item.raw)).toEqual([first, second]);
     expect(state.meta.activeProfileId).toBe('other');
 
-    expect(saveState(state).ok).toBe(true);
+    expect(saveState(ACCOUNT, state).ok).toBe(true);
     expect(storedProfiles()).toEqual([first, second, other]);
   });
 
@@ -118,7 +121,7 @@ describe('storage: карантин профилей', () => {
     seedProfiles([a, x, b, y]);
     seedMeta('a');
 
-    const loaded = loadState().state;
+    const loaded = loadState(ACCOUNT).state;
     expect(loaded.profileOrder).toEqual([
       { kind: 'profile', id: 'a' },
       { kind: 'quarantine', key: 1 },
@@ -133,10 +136,10 @@ describe('storage: карантин профилей', () => {
       profiles: [loaded.profiles[0], bEdited, c],
     };
 
-    expect(saveState(modified).ok).toBe(true);
+    expect(saveState(ACCOUNT, modified).ok).toBe(true);
     expect(storedProfiles()).toEqual([a, x, bEdited, y, c]);
 
-    const reloaded = loadState().state;
+    const reloaded = loadState(ACCOUNT).state;
     expect(reloaded.profiles.map((profile) => profile.id)).toEqual(['a', 'b', 'c']);
     expect(reloaded.quarantinedProfiles.map((item) => item.raw)).toEqual([x, y]);
     expect(reloaded.profileOrder).toEqual([
@@ -195,15 +198,15 @@ describe('storage: карантин профилей', () => {
         medSnapshot: { name: 'Препарат карантинного профиля', form: 'tablet' },
       },
     };
-    localStorage.setItem(STORAGE_KEYS.medications, JSON.stringify(medications));
-    localStorage.setItem(STORAGE_KEYS.records, JSON.stringify(records));
+    localStorage.setItem(keys.medications, JSON.stringify(medications));
+    localStorage.setItem(keys.records, JSON.stringify(records));
 
-    const state = loadState().state;
+    const state = loadState(ACCOUNT).state;
     expect(state.quarantinedProfiles).toHaveLength(1);
 
-    expect(saveState(state).ok).toBe(true);
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.medications) ?? '[]')).toEqual(medications);
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.records) ?? '{}')).toEqual(records);
+    expect(saveState(ACCOUNT, state).ok).toBe(true);
+    expect(JSON.parse(localStorage.getItem(keys.medications) ?? '[]')).toEqual(medications);
+    expect(JSON.parse(localStorage.getItem(keys.records) ?? '{}')).toEqual(records);
   });
 
   it('переносит relationship в relation только у валидных профилей', () => {
@@ -217,13 +220,13 @@ describe('storage: карантин профилей', () => {
     };
     seedProfiles([valid, quarantined]);
 
-    const state = loadState().state;
+    const state = loadState(ACCOUNT).state;
 
     expect(state.profiles[0]).toMatchObject({ id: 'p1', relation: 'child' });
     expect(state.profiles[0]).not.toHaveProperty('relationship');
     expect(state.quarantinedProfiles[0].raw).toEqual(quarantined);
 
-    expect(saveState(state).ok).toBe(true);
+    expect(saveState(ACCOUNT, state).ok).toBe(true);
     const stored = storedProfiles() as Array<Record<string, unknown>>;
     expect(stored[0]).toMatchObject({ id: 'p1', relation: 'child' });
     expect(stored[0]).not.toHaveProperty('relationship');
@@ -238,43 +241,46 @@ describe('storage: карантин профилей', () => {
     seedProfiles([valid, invalid]);
 
     seedMeta('missing-profile');
-    expect(loadState().state.meta.activeProfileId).toBe('p1');
+    expect(loadState(ACCOUNT).state.meta.activeProfileId).toBe('p1');
 
     seedMeta(42);
-    expect(loadState().state.meta.activeProfileId).toBe('p1');
+    expect(loadState(ACCOUNT).state.meta.activeProfileId).toBe('p1');
 
     localStorage.setItem(
-      STORAGE_KEYS.meta,
+      keys.meta,
       JSON.stringify({ schemaVersion: 1, createdAt: CREATED_AT, lastSavedAt: CREATED_AT }),
     );
-    expect(loadState().state.meta.activeProfileId).toBe('p1');
+    expect(loadState(ACCOUNT).state.meta.activeProfileId).toBe('p1');
 
     seedProfiles([invalid]);
     seedMeta('missing-profile');
-    expect(loadState().state.meta.activeProfileId).toBeNull();
+    expect(loadState(ACCOUNT).state.meta.activeProfileId).toBeNull();
   });
 
-  it('после полного сброса карантин не возвращается', () => {
+  it('после полного сброса карантин не возвращается, legacy-ключи не затрагиваются', () => {
     seedProfiles([
       makeProfile('p1', 'Сын'),
       { id: 'p-bad', name: '', color: '#3B5B92', createdAt: CREATED_AT },
     ]);
     seedMeta('p1');
+    const legacyProfiles = '[]';
+    localStorage.setItem(LEGACY_STORAGE_KEYS.profiles, legacyProfiles);
 
-    const loaded = loadState().state;
+    const loaded = loadState(ACCOUNT).state;
     expect(loaded.quarantinedProfiles).toHaveLength(1);
 
-    clearState();
-    expect(localStorage.getItem(STORAGE_KEYS.profiles)).toBeNull();
+    clearState(ACCOUNT);
+    expect(localStorage.getItem(keys.profiles)).toBeNull();
+    expect(localStorage.getItem(LEGACY_STORAGE_KEYS.profiles)).toBe(legacyProfiles);
 
     const reset = emptyState();
     expect(reset.quarantinedProfiles).toEqual([]);
     expect(reset.profileOrder).toEqual([]);
 
-    expect(saveState(reset).ok).toBe(true);
+    expect(saveState(ACCOUNT, reset).ok).toBe(true);
     expect(storedProfiles()).toEqual([]);
 
-    const reloaded = loadState().state;
+    const reloaded = loadState(ACCOUNT).state;
     expect(reloaded.profiles).toEqual([]);
     expect(reloaded.quarantinedProfiles).toEqual([]);
     expect(reloaded.profileOrder).toEqual([]);
@@ -283,13 +289,13 @@ describe('storage: карантин профилей', () => {
 
   it('не перезаписывает ключ profiles, если массив профилей не читается', () => {
     const raw = '{"not":"array"}';
-    localStorage.setItem(STORAGE_KEYS.profiles, raw);
+    localStorage.setItem(keys.profiles, raw);
 
-    const { state, corrupted } = loadState();
+    const { state, corrupted } = loadState(ACCOUNT);
 
     expect(corrupted).toBe(true);
     expect(state.profiles).toEqual([]);
     expect(state.quarantinedProfiles).toEqual([]);
-    expect(localStorage.getItem(STORAGE_KEYS.profiles)).toBe(raw);
+    expect(localStorage.getItem(keys.profiles)).toBe(raw);
   });
 });
