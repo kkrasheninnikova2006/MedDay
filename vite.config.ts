@@ -3,6 +3,9 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 export default defineConfig({
+  // GitHub Pages отдаёт проект по адресу https://<user>.github.io/MedDay/,
+  // поэтому ассеты собираются с этим префиксом, а не от корня домена.
+  base: '/MedDay/',
   plugins: [react()],
   server: {
     host: '127.0.0.1',
